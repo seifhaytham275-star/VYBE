@@ -565,7 +565,7 @@ private fun sendJarvisInsights(context: android.content.Context, playCount: Int,
         .appendQueryParameter("topTrack", topTrack)
         .appendQueryParameter("recent", history.takeLast(5).joinToString(";"))
         .build()
-    val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("app.jarvis")
+    val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.jarvis.markvi")
     runCatching { context.startActivity(intent) }
         .onFailure {
             android.widget.Toast.makeText(context, "Install JARVIS MARK VI to sync insights.", android.widget.Toast.LENGTH_LONG).show()
