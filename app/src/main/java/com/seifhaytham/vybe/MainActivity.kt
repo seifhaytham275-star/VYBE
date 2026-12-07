@@ -70,7 +70,7 @@ private fun VybeApp(incomingUri: Uri? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("vybe_settings", 0) }
-    var selectedTab by remember { mutableStateOf(if (incomingUri?.host == "search") "Search" else if (incomingUri?.host == "insights") "Insights" else "Home") }
+    var selectedTab by remember { mutableStateOf(if (incomingUri?.host == "search") "Search" else if (incomingUri?.host == "library") "Library" else if (incomingUri?.host == "insights") "Insights" else "Home") }
     var tracks by remember { mutableStateOf(listOf<MusicTrack>()) }
     var currentTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
