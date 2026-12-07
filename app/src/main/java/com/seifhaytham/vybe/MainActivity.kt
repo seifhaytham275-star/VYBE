@@ -92,6 +92,17 @@ private fun VybeApp(incomingUri: Uri? = null) {
         prefs.edit().putString("history", updated.joinToString("\n")).apply()
     }
 
+    LaunchedEffect(incomingUri, apiKey) {
+        if (incomingUri?.host == "search" && searchText.isNotBlank() && apiKey.isNotBlank()) {
+            isSearching = true
+            searchError = ""
+            val result = withContext(Dispatchers.IO) { searchYouTube(searchText, apiKey) }
+            searchResults = result.first
+            searchError = result.second
+            isSearching = false
+        }
+    }
+
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val added = uris.map { uri ->
             runCatching {
