@@ -55,28 +55,42 @@ private data class MusicTrack(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { VybeApp() }
+        setContent { VybeApp(intent?.data) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        setContent { VybeApp(intent.data) }
     }
 }
 
 @Composable
-private fun VybeApp() {
+private fun VybeApp(incomingUri: Uri? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("vybe_settings", 0) }
-    var selectedTab by remember { mutableStateOf("Home") }
+    var selectedTab by remember { mutableStateOf(if (incomingUri?.host == "search") "Search" else if (incomingUri?.host == "insights") "Insights" else "Home") }
     var tracks by remember { mutableStateOf(listOf<MusicTrack>()) }
     var currentTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
-    var searchText by remember { mutableStateOf("") }
+    var searchText by remember { mutableStateOf(incomingUri?.getQueryParameter("q") ?: "") }
     var apiKey by remember { mutableStateOf(prefs.getString("youtube_api_key", "") ?: "") }
     var jarvisEndpoint by remember { mutableStateOf(prefs.getString("jarvis_endpoint", "") ?: "") }
     var showSettings by remember { mutableStateOf(false) }
     var searchResults by remember { mutableStateOf(listOf<MusicTrack>()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf("") }
-    var activeVideo by remember { mutableStateOf<String?>(null) }
+    var activeVideo by remember { mutableStateOf(if (incomingUri?.host == "play") incomingUri.getQueryParameter("id") else null) }
     var playCount by remember { mutableIntStateOf(prefs.getInt("play_count", 0)) }
+    var history by remember { mutableStateOf(prefs.getString("history", "")?.lines()?.filter { it.contains("|") } ?: emptyList()) }
+
+    fun recordTrack(track: MusicTrack) {
+        val entry = "${track.title.replace("|", " ")}|${track.artist.replace("|", " ")}"
+        val updated = (history + entry).takeLast(200)
+        history = updated
+        prefs.edit().putString("history", updated.joinToString("\n")).apply()
+    }
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val added = uris.map { uri ->
@@ -149,6 +163,7 @@ private fun VybeApp() {
                         onPlay = { track ->
                             currentTrack = track
                             activeVideo = track.videoId
+                            recordTrack(track)
                             playCount += 1
                             prefs.edit().putInt("play_count", playCount).apply()
                         }
@@ -160,6 +175,7 @@ private fun VybeApp() {
                             runCatching { player?.release() }
                             currentTrack = track
                             activeVideo = null
+                            recordTrack(track)
                             track.uri?.let { uri ->
                                 runCatching {
                                     player = MediaPlayer().apply {
@@ -174,7 +190,7 @@ private fun VybeApp() {
                             prefs.edit().putInt("play_count", playCount).apply()
                         }
                     )
-                    else -> InsightsTab(playCount, tracks.size, jarvisEndpoint)
+                    else -> InsightsTab(playCount, tracks.size, jarvisEndpoint, history) { sendJarvisInsights(context, playCount, history) }
                 }
 
                 Spacer(Modifier.weight(1f))
@@ -427,12 +443,21 @@ private fun LibraryTab(tracks: List<MusicTrack>, onImport: () -> Unit, onPlay: (
 }
 
 @Composable
-private fun InsightsTab(playCount: Int, trackCount: Int, endpoint: String) {
+private fun InsightsTab(playCount: Int, trackCount: Int, endpoint: String, history: List<String>, onSync: () -> Unit) {
+    val topArtist = history.map { it.substringAfter("|", "Unknown") }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "Not enough data"
+    val topTrack = history.map { it.substringBefore("|") }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "Not enough data"
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("MUSIC INTELLIGENCE", color = TextMuted, fontSize = 10.sp, letterSpacing = 2.sp)
         Text("Your listening", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         MetricCard("TOTAL PLAY SESSIONS", playCount.toString(), Modifier.fillMaxWidth())
         MetricCard("LOCAL TRACKS", trackCount.toString(), Modifier.fillMaxWidth())
+        MetricCard("TOP ARTIST", topArtist, Modifier.fillMaxWidth())
+        MetricCard("MOST PLAYED TRACK", topTrack, Modifier.fillMaxWidth())
+        Button(onClick = onSync, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
+            Icon(Icons.Default.Sync, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Sync insights to JARVIS")
+        }
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(19.dp)) {
             Column(Modifier.padding(18.dp)) {
                 Text("J.A.R.V.I.S. MARK VI", color = Purple, fontWeight = FontWeight.Bold)
@@ -515,6 +540,25 @@ private fun YouTubePlayerOverlay(videoId: String, onClose: () -> Unit) {
             modifier = Modifier.padding(top = 12.dp)
         )
     }
+}
+
+
+private fun sendJarvisInsights(context: android.content.Context, playCount: Int, history: List<String>) {
+    val topArtist = history.map { it.substringAfter("|", "Unknown") }
+        .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "Not enough data"
+    val topTrack = history.map { it.substringBefore("|") }
+        .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "Not enough data"
+    val uri = Uri.parse("jarvis://vybe/insights").buildUpon()
+        .appendQueryParameter("plays", playCount.toString())
+        .appendQueryParameter("topArtist", topArtist)
+        .appendQueryParameter("topTrack", topTrack)
+        .appendQueryParameter("recent", history.takeLast(5).joinToString(";"))
+        .build()
+    val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("app.jarvis")
+    runCatching { context.startActivity(intent) }
+        .onFailure {
+            android.widget.Toast.makeText(context, "Install JARVIS MARK VI to sync insights.", android.widget.Toast.LENGTH_LONG).show()
+        }
 }
 
 private suspend fun searchYouTube(query: String, key: String): Pair<List<MusicTrack>, String> {
